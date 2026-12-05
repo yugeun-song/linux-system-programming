@@ -1,55 +1,118 @@
-# Compiled binaries, objects and dependency files
-/bin/
-/build/
-*.o
-*.d
-!.ctags.d/
-*.so
+# Build output
+bin/
+build/
 *.a
+*.d
+*.o
+*.out
+*.so
 
-# GDB / pwndbg artifacts
+# The ctags configuration that *.d above would hide
+!.ctags.d/
+
+# Crash dumps
 core
 core.*
-gdb.txt
-.gdb_history
-peda-session-*.txt
-
-# Valgrind artifacts
+*.core
 vgcore.*
+*.dmp
+*.stackdump
+
+# Debugger, profiler and tracer output
+.gdb_history
+gdb.txt
+peda-session-*.txt
+perf.data*
+flamegraph.svg
+gmon.out
 callgrind.out.*
 cachegrind.out.*
-massif.out.*
+drd.out.*
 helgrind.out.*
-
-# strace, ltrace, uftrace artifacts
-strace.out
+massif.out.*
+valgrind.log
+valgrind-*.log
+*.vgresult
 strace.log
+strace.out
 *.strace
-ltrace.out
 ltrace.log
+ltrace.out
 *.ltrace
-uftrace.data/
+uftrace.data*/
 
-# gprof artifacts
-gmon.out
+# Editors, language servers and source indexes
+# `make index` builds the source indexes, and `make clean-index` removes them.
+.cache/
+.vscode/
+compile_commands.json
+*.swp
+*.swo
+tags
+TAGS
+cscope.files
+cscope.in.out
+cscope.out
+cscope.po.out
 
-# QEMU artifacts
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python caches
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+
+# QEMU output
 qemu.log
 trace-events-all
 
-# Symbol databases; `make index` builds them, `make clean-index` removes them
-tags
-TAGS
-cscope.out
-cscope.in.out
-cscope.po.out
-cscope.files
-
-# Clangd / LSP / Editor artifacts
-compile_commands.json
-.cache/
-.vscode/
-
-# Claude Code artifacts
+# AI tool artifacts
+.agent/
+.agents/
+.aider*
+.augment/
 .claude/
-CLAUDE.md
+.cline/
+.codeium/
+.codex/
+.continue/
+.crush/
+.cursor/
+.devin/
+.factory/
+.gemini/
+.junie/
+.kiro/
+.mcp.json
+.opencode/
+.qwen/
+.roo/
+.roomodes
+.serena/
+.specstory/
+.windsurf/
+_agent/
+_agents/
+opencode.json
+opencode.jsonc
+.clinerules
+.cursorrules
+.github/copilot-instructions.md
+.github/instructions/
+.goosehints
+.hermes.md
+.roorules*
+.rules
+.windsurfrules
+AGENT.md
+AGENTS.local.md
+AGENTS.override.md
+CLAUDE.local.md
+CRUSH.local.md
+CRUSH.md
+HERMES.md
+QWEN.md
+WARP.md

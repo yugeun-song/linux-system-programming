@@ -43,6 +43,9 @@ static void handle_alarm_with_trylock(int signum)
     } else if (return_code == 0) {
         PRINT_INFO("acquired mutex");
         pthread_mutex_unlock(&gs_mutex);
+    } else {
+        PRINT_PERROR(return_code, "pthread_mutex_trylock failed");
+        _exit(EXIT_FAILURE);
     }
 
     errno = saved_errno;
@@ -69,12 +72,15 @@ static void handle_alarm_with_timedlock(int signum)
     } else if (return_code == 0) {
         PRINT_INFO("acquired mutex");
         pthread_mutex_unlock(&gs_mutex);
+    } else {
+        PRINT_PERROR(return_code, "pthread_mutex_timedlock failed");
+        _exit(EXIT_FAILURE);
     }
 
     errno = saved_errno;
 }
 
-static void *run_thread(void *const mut_arg)
+static void *run_thread(void *mut_arg_nullable)
 {
     PRINT_INFO("locking mutex...");
 
@@ -85,7 +91,7 @@ static void *run_thread(void *const mut_arg)
     return NULL;
 }
 
-static int set_handler(void (*const handler)(int))
+static int set_handler(void (*handler)(int))
 {
     struct sigaction sa = { 0 };
 

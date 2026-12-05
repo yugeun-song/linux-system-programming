@@ -14,7 +14,7 @@ static volatile sig_atomic_t gs_is_running = 1;
  * Returning from a handler for a kernel-generated SIGFPE/SIGILL/SIGSEGV/SIGBUS is undefined;
  * for one sent by kill(), raise() or sigqueue() it is defined.
  */
-static void handle_signal(int signum, siginfo_t *const mut_info, void *const mut_ucontext)
+static void handle_signal(int signum, siginfo_t *mut_info, void *mut_ucontext)
 {
     int saved_errno = errno;
 

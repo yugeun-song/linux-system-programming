@@ -4,9 +4,9 @@ Example programs for Linux system programming. Each `.c` file in a topic
 directory builds to its own program, and every program links the
 async-signal-safe logger in `utils/`.
 
-- In `README.md`, "Build" lists the make goals and explains the
-  flags whose reasons the build files do not state. "Output" and "Signal
-  safety" set the rules for printing, for signal handlers and for the
+- In `README.md`, "Build and run" lists the make goals and explains the
+  flags whose reasons the build files do not state. "Output and signal
+  safety" sets the rules for printing, for signal handlers and for the
   child after `fork()`.
 - Examples print only through the `PRINT_*()` macros of `utils/log.h`
   and use no stdio.

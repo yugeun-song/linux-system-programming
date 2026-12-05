@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,7 +48,7 @@ struct spec {
     char conv;
 };
 
-static ssize_t write_all(int fd, const void *const buf, size_t count)
+static ssize_t write_all(int fd, const void *buf, size_t count)
 {
     const char *cursor = buf;
     size_t remaining = count;
@@ -110,7 +111,7 @@ static ssize_t write_all(int fd, const void *const buf, size_t count)
     return (remaining == 0) ? (ssize_t)count : -1;
 }
 
-static void put_raw(struct outbuf *const mut_out, char c)
+static void put_raw(struct outbuf *mut_out, char c)
 {
     if (mut_out->len < mut_out->cap) {
         mut_out->buf[mut_out->len] = c;
@@ -118,7 +119,7 @@ static void put_raw(struct outbuf *const mut_out, char c)
     ++mut_out->len;
 }
 
-static void put_char(struct outbuf *const mut_out, char c)
+static void put_char(struct outbuf *mut_out, char c)
 {
     if (c == '\n') {
         mut_out->is_at_line_start = 1;
@@ -135,24 +136,23 @@ static void put_char(struct outbuf *const mut_out, char c)
     put_raw(mut_out, c);
 }
 
-static void put_mem(struct outbuf *const mut_out, const char *const text, size_t n)
+static void put_mem(struct outbuf *mut_out, const char *text, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
         put_char(mut_out, text[i]);
     }
 }
 
-static void put_fill(struct outbuf *const mut_out, char c, size_t n)
+static void put_fill(struct outbuf *mut_out, char c, size_t n)
 {
-    while (n > 0) {
+    for (size_t i = 0; i < n; ++i) {
         put_char(mut_out, c);
-        --n;
     }
 }
 
-static void put_field(struct outbuf *const mut_out, const struct spec *const spec,
-                      int pads_with_zero, const char *const prefix, size_t prefix_len,
-                      size_t zero_count, const char *const body, size_t body_len)
+static void put_field(struct outbuf *mut_out, const struct spec *spec,
+                      int pads_with_zero, const char *prefix, size_t prefix_len,
+                      size_t zero_count, const char *body, size_t body_len)
 {
     size_t total = prefix_len + zero_count + body_len;
     size_t pad = ((size_t)spec->width > total) ? (size_t)spec->width - total : 0;
@@ -174,17 +174,15 @@ static void put_field(struct outbuf *const mut_out, const struct spec *const spe
     }
 }
 
-static size_t fmt_udigits(char *const mut_buf, unsigned long long value, unsigned base,
-                          int is_upper)
+static size_t fmt_udigits(char *mut_buf, unsigned long long value, unsigned base, int is_upper)
 {
-    const char *const digits = (is_upper != 0) ? "0123456789ABCDEF" : "0123456789abcdef";
+    const char *digits = (is_upper != 0) ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[24];
     size_t n = 0;
 
-    while (value != 0) {
-        tmp[n] = digits[value % base];
+    for (unsigned long long rest = value; rest != 0; rest /= base) {
+        tmp[n] = digits[rest % base];
         ++n;
-        value /= base;
     }
     for (size_t i = 0; i < n; ++i) {
         mut_buf[i] = tmp[n - 1 - i];
@@ -200,19 +198,33 @@ static unsigned long long compute_magnitude(long long value)
     return (unsigned long long)value;
 }
 
-static void conv_int(struct outbuf *const mut_out, const struct spec *const spec, int is_negative,
+static _Noreturn void exit_on_unknown_conversion(char conv)
+{
+    const char *message = "log: unexpected integer conversion specifier: ";
+    char tail[] = { conv, '\n' };
+
+    write_all(STDERR_FILENO, message, strlen(message));
+    write_all(STDERR_FILENO, tail, sizeof(tail));
+    _exit(EXIT_FAILURE);
+}
+
+static void conv_int(struct outbuf *mut_out, const struct spec *spec, int is_negative,
                      unsigned long long magnitude)
 {
     char body[24];
     char prefix[3];
     size_t prefix_len = 0;
     size_t zero_count = 0;
-    unsigned base = 10;
+    unsigned base;
 
-    if (spec->conv == 'o') {
+    if (spec->conv == 'd' || spec->conv == 'i' || spec->conv == 'u') {
+        base = 10;
+    } else if (spec->conv == 'o') {
         base = 8;
     } else if (spec->conv == 'x' || spec->conv == 'X' || spec->conv == 'p') {
         base = 16;
+    } else {
+        exit_on_unknown_conversion(spec->conv);
     }
 
     size_t body_len = fmt_udigits(body, magnitude, base, spec->conv == 'X');
@@ -253,8 +265,7 @@ static void conv_int(struct outbuf *const mut_out, const struct spec *const spec
     put_field(mut_out, spec, pads_with_zero, prefix, prefix_len, zero_count, body, body_len);
 }
 
-static void conv_str(struct outbuf *const mut_out, const struct spec *const spec,
-                     const char *const text_nullable)
+static void conv_str(struct outbuf *mut_out, const struct spec *spec, const char *text_nullable)
 {
     const char *text = text_nullable;
 
@@ -267,8 +278,7 @@ static void conv_str(struct outbuf *const mut_out, const struct spec *const spec
     put_field(mut_out, spec, 0, "", 0, 0, text, len);
 }
 
-static void conv_ptr(struct outbuf *const mut_out, const struct spec *const spec,
-                     const void *const ptr_nullable)
+static void conv_ptr(struct outbuf *mut_out, const struct spec *spec, const void *ptr_nullable)
 {
     struct spec hex = *spec;
 
@@ -282,12 +292,12 @@ static void conv_ptr(struct outbuf *const mut_out, const struct spec *const spec
 
 static const char *describe_error(int errnum)
 {
-    const char *const description = strerrordesc_np(errnum);
+    const char *description = strerrordesc_np(errnum);
 
     return (description != NULL) ? description : "Unknown error";
 }
 
-static void conv_errno(struct outbuf *const mut_out, const struct spec *const spec, int errnum)
+static void conv_errno(struct outbuf *mut_out, const struct spec *spec, int errnum)
 {
     char text[40];
     const char *message = NULL;
@@ -321,8 +331,8 @@ static void conv_errno(struct outbuf *const mut_out, const struct spec *const sp
     conv_str(mut_out, spec, message);
 }
 
-static size_t log_vformat(char *const mut_buf, size_t cap, size_t indent,
-                          const char *const fmt_nullable, va_list *const mut_ap)
+static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
+                          const char *fmt_nullable, va_list *mut_ap)
 {
     struct outbuf out = {
         .buf = mut_buf,
@@ -334,7 +344,7 @@ static size_t log_vformat(char *const mut_buf, size_t cap, size_t indent,
     const char *cursor = (fmt_nullable != NULL) ? fmt_nullable : "(null)";
 
     while (*cursor != '\0') {
-        const char *const start = cursor;
+        const char *start = cursor;
         struct spec spec = { 0 };
         int is_verbatim = 0;
 
@@ -373,7 +383,7 @@ static size_t log_vformat(char *const mut_buf, size_t cap, size_t indent,
             ++cursor;
         } else {
             while (*cursor >= '0' && *cursor <= '9') {
-                spec.width = spec.width * 10 + (*cursor - '0');
+                spec.width = (spec.width * 10) + (*cursor - '0');
                 if (spec.width > FIELD_MAX) {
                     spec.width = FIELD_MAX;
                 }
@@ -398,7 +408,7 @@ static size_t log_vformat(char *const mut_buf, size_t cap, size_t indent,
                 ++cursor;
             } else {
                 while (*cursor >= '0' && *cursor <= '9') {
-                    spec.prec = spec.prec * 10 + (*cursor - '0');
+                    spec.prec = (spec.prec * 10) + (*cursor - '0');
                     if (spec.prec > FIELD_MAX) {
                         spec.prec = FIELD_MAX;
                     }
@@ -578,8 +588,8 @@ static size_t log_vformat(char *const mut_buf, size_t cap, size_t indent,
     return out.len;
 }
 
-static __attribute__((format(printf, 3, 4))) size_t log_format(char *const mut_buf, size_t cap,
-                                                               const char *const fmt, ...)
+static __attribute__((format(printf, 3, 4))) size_t log_format(char *mut_buf, size_t cap,
+                                                               const char *fmt, ...)
 {
     va_list ap;
 
@@ -590,8 +600,8 @@ static __attribute__((format(printf, 3, 4))) size_t log_format(char *const mut_b
     return len;
 }
 
-void log_emit(const char *const level, const char *const file, int line, const char *const func,
-              int errnum, enum print_padding padding, const char *const fmt_nullable, ...)
+void log_emit(const char *level, const char *file, int line, const char *func,
+              int errnum, enum print_padding padding, const char *fmt_nullable, ...)
 {
     int saved_errno = errno;
     char buf[1024];

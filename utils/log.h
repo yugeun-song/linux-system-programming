@@ -23,10 +23,10 @@ enum print_padding {
     PRINT_PADDING_ON,
 };
 
-__attribute__((format(printf, 7, 8), cold)) void log_emit(const char *const level,
-                                                          const char *const file, int line,
-                                                          const char *const func, int errnum,
+__attribute__((format(printf, 7, 8), cold)) void log_emit(const char *level,
+                                                          const char *file, int line,
+                                                          const char *func, int errnum,
                                                           enum print_padding padding,
-                                                          const char *const fmt_nullable, ...);
+                                                          const char *fmt_nullable, ...);
 
 #endif /* UTILS_LOG_H */

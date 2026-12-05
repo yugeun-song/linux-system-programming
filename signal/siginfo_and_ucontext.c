@@ -8,16 +8,16 @@
 #include "utils/log.h"
 
 #if defined(__x86_64__)
-# define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.gregs[REG_RIP])
-# define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.gregs[REG_RSP])
+#define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.gregs[REG_RIP])
+#define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.gregs[REG_RSP])
 #elif defined(__aarch64__)
-# define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.pc)
-# define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.sp)
+#define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.pc)
+#define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.sp)
 #elif defined(__riscv) && (__riscv_xlen == 64)
-# define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.__gregs[REG_PC])
-# define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.__gregs[REG_SP])
+#define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.__gregs[REG_PC])
+#define UC_SP(uc) ((unsigned long long)(uc)->uc_mcontext.__gregs[REG_SP])
 #else
-# error "unsupported architecture (need x86_64, aarch64, or rv64)"
+#error "unsupported architecture (need x86_64, aarch64, or rv64)"
 #endif
 
 static const char *get_si_code_name(int si_code)
@@ -44,10 +44,10 @@ static const char *get_si_code_name(int si_code)
     }
 }
 
-static void handle_signal(int signum, siginfo_t *const mut_info, void *const mut_ucontext)
+static void handle_signal(int signum, siginfo_t *mut_info, void *mut_ucontext)
 {
     int saved_errno = errno;
-    const ucontext_t *const uc = mut_ucontext;
+    const ucontext_t *uc = mut_ucontext;
 
     PRINT_INFO("signum=%d si_code=%s si_pid=%d pc=0x%016llx sp=0x%016llx",
                signum,

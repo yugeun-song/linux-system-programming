@@ -7,17 +7,17 @@
 
 #include "utils/log.h"
 
-static void *run_joinable_thread(void *const mut_arg)
+static void *run_joinable_thread(void *mut_arg)
 {
     uintptr_t thread_exit_code = 13;
-    const char *const arg_msg = mut_arg;
+    const char *arg_msg = mut_arg;
 
     PRINT_INFO("received message %s", arg_msg);
 
     return (void *)thread_exit_code;
 }
 
-static void *run_detached_thread(void *const mut_arg)
+static void *run_detached_thread(void *mut_arg_nullable)
 {
     PRINT_INFO("waiting for 10 seconds");
     sleep(10);
@@ -51,7 +51,7 @@ int main(void)
     }
 
     pthread_t joinable_thread;
-    const char *const arg_msg = "Hello, POSIX Thread!";
+    const char *arg_msg = "Hello, POSIX Thread!";
 
     return_code = pthread_create(&joinable_thread, NULL, run_joinable_thread, (void *)arg_msg);
     if (return_code != 0) {
