@@ -10,7 +10,7 @@ Example programs for Linux system programming (processes, signals, threads, and 
 
 ## Layout
 
-Each `.c` under a topic directory builds into `bin/<arch>-linux-<cc>-<mode>/<dir>/<name>`; `utils/` compiles into every program. New `.c` files in an existing topic directory are picked up automatically; new topic directories go into `SRC_DIRS` in `Makefile`.
+Each `.c` under a topic directory builds into `bin/<arch>-linux-<cc>/<mode>/<dir>/<name>`; `utils/` compiles into every program. New `.c` files in an existing topic directory are picked up automatically; new topic directories go into `SRC_DIRS` in `Makefile`.
 
 | Path | Contents |
 |---|---|
