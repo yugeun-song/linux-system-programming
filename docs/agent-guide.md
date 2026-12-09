@@ -17,6 +17,5 @@ async-signal-safe logger in `utils/`.
 - The code follows the c-programming coding style with no exceptions;
   `README.md` links it under "Coding style". `.clang-format` holds its
   formatting part.
-- `make` builds the debug and the sanitize programs, and
-  `make format-check` fails when a file needs reformatting. Both goals
-  come from `build.mk`, and `make help` lists the others.
+- `make` builds the debug and the sanitize programs, and `make help` lists the build goals. Run
+  `python3 scripts/tools.py format-check` to check formatting.

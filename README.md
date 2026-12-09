@@ -45,13 +45,16 @@ Run `source scripts/shell-completion.sh` in Bash or Zsh from the repository,
 then use Tab after `make` for goals, build targets and options such as
 `PROFILE=`. Use `make help` for command descriptions.
 
+With `argcomplete` installed, the same Bash or Zsh script enables Tab completion
+for `./scripts/runtime.py` and `./scripts/tools.py` when run from the checkout.
+
 
 ```bash
 make                                            # debug and sanitize builds (one job per CPU)
 make release                                    # -O2, hardened, PIE, LTO
 make LLVM=1                                     # build with clang + lld
-make CROSS_COMPILE=aarch64-linux-gnu- check     # cross-build and run tests under qemu-aarch64
-make index                                      # compile_commands.json, tags, cscope.out
+make CROSS_COMPILE=aarch64-linux-gnu- check     # cross-build every supported mode
+make compdb                                      # export compiler commands for editor tools
 make help                                       # goals, variables, and programs
 ```
 
@@ -75,20 +78,28 @@ Why project-specific flags are set:
 |---|---|
 | `all` (default) | `debug` and `sanitize`, or `release` with `PROFILE=release` |
 | `debug`, `sanitize`, `release`, `<dir>/<name>` | build a mode or a single program (`PROFILE` mode) |
-| `check` | build Debug, Sanitize, and Release and run automated tests in each (under `EMULATOR` when cross-compiling) |
-| `audit` | verify built ELF binaries against `programs.json` (`scripts/audit-binaries.py`) |
-| `index`, `compdb`, `tags`, `cscope`, `clean-index` | generate/remove `compile_commands.json` (GCC-only flags stripped), `tags`, `cscope.out` |
-| `format`, `format-check`, `check-column-limit` | format/check C sources and 100-column limit |
-| `unused`, `tidy`, `clangd-check` | unused diagnostics (Clang/Cppcheck), `clang-tidy`, `clangd --check` |
+| `check` | build Debug, Release, and Sanitize when the toolchain supports it |
+| `compdb` | export compile commands for the selected profile |
 | `clean`, `distclean`, `list`, `help` | clean outputs, list programs, or print help |
 
-Variables: `PROFILE=debug|release` (default `debug`), `SANITIZE=<list>` (default `address,undefined`), `CROSS_COMPILE=<prefix>`, `LLVM=1`, `CC=<compiler>`, `EMULATOR=<command>`. Once `make index` writes `compile_commands.json`, later builds refresh it when flags change.
+Variables: `PROFILE=debug|release` (default `debug`), `SANITIZE=<list>` (default `address,undefined`), `CROSS_COMPILE=<prefix>`, `LLVM=1`, `CC=<compiler>`. Once `make compdb` writes `compile_commands.json`, later builds refresh it when flags change.
 
 ## Verification
 
-- `make check` builds Debug, Sanitize, and Release and runs five non-interactive tests with ASan leak detection and UBSan stack traces: `process/fork` (asserts child exit code `23`), `process/fork_thread_locals`, `process/posix_spawnp`, `thread/pthread_create`, and `signal/siginfo_and_ucontext`.
-- `signal/sigaction_basics` waits for an external signal (`SIGINT`/`SIGTERM`), and `signal/mutex_in_signal_handler` deliberately deadlocks in its final stage, so neither runs in `make check`.
-- `make audit tidy clangd-check format-check check-column-limit` verifies binaries and diagnostics.
+Build and test in one shell command, or repeat the second command against an
+existing build. Substitute the target reported by Make for the example preset.
+
+```sh
+make check &&
+  python3 scripts/runtime.py test x86_64-linux-gcc
+```
+
+Use `python3 scripts/runtime.py --help` to run or debug one binary. For editor
+indexes, run `make compdb` followed by `python3 scripts/tools.py index`.
+
+- `make check` builds every supported profile. `python3 scripts/runtime.py test x86_64-linux-gcc` runs five non-interactive tests with ASan leak detection and UBSan stack traces: `process/fork` (asserts child exit code `23`), `process/fork_thread_locals`, `process/posix_spawnp`, `thread/pthread_create`, and `signal/siginfo_and_ucontext`.
+- `signal/sigaction_basics` waits for an external signal (`SIGINT`/`SIGTERM`), and `signal/mutex_in_signal_handler` deliberately deadlocks in its final stage, so neither runs in the runtime suite.
+- `python3 scripts/tools.py --help` lists audit, source checks, and editor commands.
 
 ## Output and signal safety
 
