@@ -103,14 +103,15 @@ indexes, run `make compdb` followed by `python3 scripts/tools.py index`.
 
 ## Output and signal safety
 
-All examples emit logs to file descriptor 2 through `PRINT_*()` (`utils/log.h`), one `write()` per call, without stdio:
+Examples use `PRINT_*()` from `utils/log.h`. Logs go to stderr and `PRINT_RESULT()` writes to stdout. The logger retries interrupted or partial writes without stdio:
 
 ```text
 HH:MM:SS.mmm [LEVEL] [pid/tid] file:line func(): message: description (errno=N)
 ```
 
 - `PRINT_INFO()`, `PRINT_WARN()`, `PRINT_ERR()`, `PRINT_PERROR(errnum, ...)`, `PRINT_WARN_ERRNO(errnum, ...)`, and their `*_NO_PADDING()` variants expand to `PRINT_EMIT()`. Pass `errno` or a `pthread_*` / `posix_spawn*` return code directly.
-- `log_emit()` is async-signal-safe: no stdio, no locks, no `malloc`, no static mutable state; preserves `errno` and the signal mask (blocks and consumes `SIGPIPE`/`SIGXFSZ` around `write()`). Uses `strerrordesc_np()` and raw `CLOCK_REALTIME` modulo one day (no `tzset()`/`localtime_r()`).
+- `log_emit()` is async-signal-safe: no stdio, no locks, no `malloc`, no static mutable state; preserves `errno` and restores the signal mask. It blocks `SIGPIPE` and `SIGXFSZ` around writes and attempts to consume a write-generated signal when that signal was not already pending. Linux write and signal-wait system calls avoid deferred cancellation points. Uses `strerrordesc_np()` and raw `CLOCK_REALTIME` modulo one day (no `tzset()`/`localtime_r()`).
+- Pipe and socket writes use nonblocking I/O. A full destination can lose log output. For a blocking pipe, the logger opens a separate nonblocking descriptor through `/proc/self/fd` and drops output if it cannot open that descriptor. Regular files and terminals can still block.
 - Implements a custom `printf` subset (integer, char, string, pointer, `%m`/`%#m`, clamped width/precision, 1023-byte line cap; floating-point specifiers are printed verbatim while consuming their argument). Stack usage is ~2.4 KiB at `-O0`, ~2.7 KiB at `-O2`, ~5.6 KiB under ASan+UBSan.
 - `signal/mutex_in_signal_handler.c` is an intentional counter-example: its last stage relocks `gs_mutex` from a `SIGALRM` handler on the holding thread and deadlocks.
 - After `fork()`, child paths use only `PRINT_*()` and `_exit()`.

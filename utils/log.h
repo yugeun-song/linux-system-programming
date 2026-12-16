@@ -1,8 +1,13 @@
 #ifndef UTILS_LOG_H
 #define UTILS_LOG_H
 
+#include <unistd.h>
+
 #define PRINT_EMIT(level, errnum, padding, ...) \
-    log_emit((level), __FILE__, __LINE__, __func__, (errnum), (padding), __VA_ARGS__)
+    log_emit(STDERR_FILENO, (level), __FILE__, __LINE__, __func__, (errnum), (padding), __VA_ARGS__)
+
+#define PRINT_RESULT(...) \
+    log_emit(STDOUT_FILENO, "INFO", __FILE__, __LINE__, __func__, 0, PRINT_PADDING_ON, __VA_ARGS__)
 
 #define PRINT_INFO(...) PRINT_EMIT("INFO", 0, PRINT_PADDING_ON, __VA_ARGS__)
 #define PRINT_WARN(...) PRINT_EMIT("WARN", 0, PRINT_PADDING_ON, __VA_ARGS__)
@@ -23,7 +28,7 @@ enum print_padding {
     PRINT_PADDING_ON,
 };
 
-__attribute__((format(printf, 7, 8), cold)) void log_emit(const char *level,
+__attribute__((format(printf, 8, 9), cold)) void log_emit(int fd, const char *level,
                                                           const char *file, int line,
                                                           const char *func, int errnum,
                                                           enum print_padding padding,

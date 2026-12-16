@@ -3,6 +3,7 @@
 #include "utils/log.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -10,6 +11,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -48,67 +52,102 @@ struct spec {
     char conv;
 };
 
-static ssize_t write_all(int fd, const void *buf, size_t count)
+static int open_nonblocking_pipe(int fd)
+{
+    char path[sizeof("/proc/self/fd/") + sizeof(int) * CHAR_BIT];
+    const char prefix[] = "/proc/self/fd/";
+    size_t len = sizeof(prefix) - 1;
+    unsigned int value = (unsigned int)fd;
+    size_t digits = 0;
+
+    memcpy(path, prefix, len);
+    for (unsigned int remaining = value; remaining >= 10; remaining /= 10) {
+        ++digits;
+    }
+    path[len + digits + 1] = '\0';
+    for (size_t i = digits + 1; i > 0; --i) {
+        path[len + i - 1] = (char)('0' + value % 10);
+        value /= 10;
+    }
+
+    return (int)syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_NONBLOCK | O_CLOEXEC, 0);
+}
+
+static void write_all(int fd, const void *buf, size_t count)
 {
     const char *cursor = buf;
-    size_t remaining = count;
     sigset_t guard_set;
     sigset_t old_set;
     sigset_t pending_set;
-    int raised_signal = 0;
+    struct stat target;
 
-    sigemptyset(&guard_set);
-    sigaddset(&guard_set, SIGPIPE);
-    sigaddset(&guard_set, SIGXFSZ);
-    sigemptyset(&pending_set);
-    sigpending(&pending_set);
-    pthread_sigmask(SIG_BLOCK, &guard_set, &old_set);
+    if (fstat(fd, &target) < 0) {
+        return;
+    }
 
-    while (remaining > 0) {
-        ssize_t written = write(fd, cursor, remaining);
-        if (written <= 0) {
+    int pipe_fd = -1;
+    if (S_ISFIFO(target.st_mode)) {
+        long flags = syscall(SYS_fcntl, fd, F_GETFL);
+        if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY) {
+            return;
+        }
+        if ((flags & O_NONBLOCK) == 0) {
+            pipe_fd = open_nonblocking_pipe(fd);
+            if (pipe_fd < 0) {
+                return;
+            }
+            fd = pipe_fd;
+        }
+    }
+
+    if (sigemptyset(&guard_set) < 0 || sigaddset(&guard_set, SIGPIPE) < 0 ||
+        sigaddset(&guard_set, SIGXFSZ) < 0 ||
+        pthread_sigmask(SIG_BLOCK, &guard_set, &old_set) != 0) {
+        goto out_close_pipe;
+    }
+
+    if (sigpending(&pending_set) == 0) {
+        while (count > 0) {
+            long written;
+            if (S_ISSOCK(target.st_mode)) {
+                written = syscall(SYS_sendto, fd, cursor, count, MSG_DONTWAIT | MSG_NOSIGNAL,
+                                  NULL, (socklen_t)0);
+            } else {
+                written = syscall(SYS_write, fd, cursor, count);
+            }
             if (written < 0 && errno == EINTR) {
                 continue;
             }
-            if (written < 0 && errno == EPIPE) {
-                raised_signal = SIGPIPE;
-            } else if (written < 0 && errno == EFBIG) {
-                raised_signal = SIGXFSZ;
-            }
-            break;
-        }
-        remaining -= (size_t)written;
-        cursor += written;
-    }
+            if (written <= 0) {
+                int raised_signal = 0;
 
-    if (raised_signal != 0) {
-        struct timespec zero_timeout = { 0 };
-        siginfo_t info;
-        int was_pending = sigismember(&pending_set, raised_signal);
-        int is_own_signal = (was_pending == 0);
+                if (written < 0 && errno == EPIPE && !S_ISSOCK(target.st_mode)) {
+                    raised_signal = SIGPIPE;
+                } else if (written < 0 && errno == EFBIG) {
+                    raised_signal = SIGXFSZ;
+                }
+                if (raised_signal != 0 && sigismember(&pending_set, raised_signal) == 0) {
+                    struct timespec zero_timeout = { 0 };
 
-        sigdelset(&guard_set, (raised_signal == SIGPIPE) ? SIGXFSZ : SIGPIPE);
-        if (sigtimedwait(&guard_set, &info, &zero_timeout) == raised_signal) {
-            if (is_own_signal == 0) {
-                sigemptyset(&pending_set);
-                sigpending(&pending_set);
-                is_own_signal = info.si_code == SI_USER && info.si_pid == getpid() &&
-                                sigismember(&pending_set, raised_signal) != 0;
+                    sigemptyset(&guard_set);
+                    sigaddset(&guard_set, raised_signal);
+                    while (syscall(SYS_rt_sigtimedwait, &guard_set, NULL, &zero_timeout,
+                                   (size_t)(_NSIG - 1) / CHAR_BIT) < 0 &&
+                           errno == EINTR) {
+                    }
+                }
+                break;
             }
-            if (is_own_signal == 0) {
-                raise(raised_signal);
-            }
-        } else if (is_own_signal != 0) {
-            sigemptyset(&pending_set);
-            sigpending(&pending_set);
-            if (sigismember(&pending_set, raised_signal) != 0) {
-                sigaddset(&old_set, raised_signal);
-            }
+            count -= (size_t)written;
+            cursor += written;
         }
     }
     pthread_sigmask(SIG_SETMASK, &old_set, NULL);
 
-    return (remaining == 0) ? (ssize_t)count : -1;
+out_close_pipe:
+    if (pipe_fd >= 0) {
+        syscall(SYS_close, pipe_fd);
+    }
 }
 
 static void put_raw(struct outbuf *mut_out, char c)
@@ -343,7 +382,7 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
     };
     const char *cursor = (fmt_nullable != NULL) ? fmt_nullable : "(null)";
 
-    while (*cursor != '\0') {
+    while (*cursor != '\0' && out.len < out.cap) {
         const char *start = cursor;
         struct spec spec = { 0 };
         int is_verbatim = 0;
@@ -548,10 +587,6 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
         case 'm':
             conv_errno(&out, &spec, errno);
             break;
-        case 'n':
-            va_arg(*mut_ap, void *);
-            is_verbatim = 1;
-            break;
         case 'f':
         case 'F':
         case 'e':
@@ -600,7 +635,7 @@ static __attribute__((format(printf, 3, 4))) size_t log_format(char *mut_buf, si
     return len;
 }
 
-void log_emit(const char *level, const char *file, int line, const char *func,
+void log_emit(int fd, const char *level, const char *file, int line, const char *func,
               int errnum, enum print_padding padding, const char *fmt_nullable, ...)
 {
     int saved_errno = errno;
@@ -665,7 +700,7 @@ void log_emit(const char *level, const char *file, int line, const char *func,
     }
     buf[len] = '\n';
     ++len;
-    write_all(STDERR_FILENO, buf, len);
+    write_all(fd, buf, len);
 
     errno = saved_errno;
 }
