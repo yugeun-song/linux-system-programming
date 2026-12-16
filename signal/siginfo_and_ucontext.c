@@ -4,8 +4,11 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/ucontext.h>
+#include <unistd.h>
 
 #include "utils/log.h"
+
+static volatile sig_atomic_t gs_log_fd = -1;
 
 #if defined(__x86_64__)
 #define UC_PC(uc) ((unsigned long long)(uc)->uc_mcontext.gregs[REG_RIP])
@@ -49,18 +52,25 @@ static void handle_signal(int signum, siginfo_t *mut_info, void *mut_ucontext)
     int saved_errno = errno;
     const ucontext_t *uc = mut_ucontext;
 
-    PRINT_INFO("signum=%d si_code=%s si_pid=%d pc=0x%016llx sp=0x%016llx",
-               signum,
-               get_si_code_name(mut_info->si_code),
-               mut_info->si_pid,
-               UC_PC(uc),
-               UC_SP(uc));
+    PRINT_QUEUED_INFO(gs_log_fd, "signum=%d si_code=%s si_pid=%d pc=0x%016llx sp=0x%016llx",
+                      signum,
+                      get_si_code_name(mut_info->si_code),
+                      mut_info->si_pid,
+                      UC_PC(uc),
+                      UC_SP(uc));
 
     errno = saved_errno;
 }
 
 int main(void)
 {
+    int log_fds[2];
+    if (log_open_queue(log_fds) < 0) {
+        PRINT_PERROR(errno, "failed to open signal log queue");
+        return EXIT_FAILURE;
+    }
+    gs_log_fd = log_fds[1];
+
     struct sigaction sa = { 0 };
     sa.sa_sigaction = handle_signal;
     sa.sa_flags = SA_SIGINFO;
@@ -82,6 +92,14 @@ int main(void)
         return EXIT_FAILURE;
     }
 
+    if (log_drain_queue(log_fds[0], STDERR_FILENO) < 0) {
+        PRINT_PERROR(errno, "failed to drain signal log queue");
+        return EXIT_FAILURE;
+    }
+
+    gs_log_fd = -1;
+    close(log_fds[1]);
+    close(log_fds[0]);
     PRINT_INFO("finished");
     return 0;
 }

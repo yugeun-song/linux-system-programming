@@ -114,7 +114,7 @@ HH:MM:SS.mmm [LEVEL] [pid/tid] file:line func(): message: description (errno=N)
 - Pipe and socket writes use nonblocking I/O. A full destination can lose log output. For a blocking pipe, the logger opens a separate nonblocking descriptor through `/proc/self/fd` and drops output if it cannot open that descriptor. Regular files and terminals can still block.
 - Implements a custom `printf` subset (integer, char, string, pointer, `%m`/`%#m`, clamped width/precision, 1023-byte line cap; floating-point specifiers are printed verbatim while consuming their argument). Stack usage is ~2.4 KiB at `-O0`, ~2.7 KiB at `-O2`, ~5.6 KiB under ASan+UBSan.
 - `signal/mutex_in_signal_handler.c` is an intentional counter-example: its last stage relocks `gs_mutex` from a `SIGALRM` handler on the holding thread and deadlocks.
-- After `fork()`, child paths use only `PRINT_*()` and `_exit()`.
+- Signal handlers and children between `fork()` and `_exit()` use `PRINT_QUEUED_INFO()`. They send each complete record to a bounded nonblocking socket queue and drop the record if they cannot enqueue it immediately. The main flow or parent drains the queue and writes to stderr.
 
 ## Coding style
 
