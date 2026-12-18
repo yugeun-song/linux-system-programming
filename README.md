@@ -20,7 +20,7 @@ Each `.c` under a topic directory builds into `bin/<arch>-linux-<cc>/<mode>/<dir
 | `thread/` | `pthread_create.c` |
 | `io/`, `ipc/`, `memory/`, `time/`, `user/` | reserved topic directories listed in `SRC_DIRS` |
 | `Makefile`, `build.mk` | project config (`Makefile`) and shared Make rules (`build.mk`) |
-| `scripts/` | `audit-binaries.py`, `check-column-limit.py` |
+| `scripts/` | `audit-binaries.py`, `check-column-limit.py`, `runtime.py`, `shell-completion.sh`, `tests.json`, `tools.py` |
 
 ## Build and run
 
@@ -47,7 +47,6 @@ then use Tab after `make` for goals, build targets and options such as
 
 With `argcomplete` installed, the same Bash or Zsh script enables Tab completion
 for `./scripts/runtime.py` and `./scripts/tools.py` when run from the checkout.
-
 
 ```bash
 make                                            # debug and sanitize builds (one job per CPU)
