@@ -1,20 +1,20 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <pthread.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 #include "utils/log.h"
 
+static unsigned int gs_rand;
+
 static void *run_joinable_thread(void *mut_arg)
 {
-    uintptr_t thread_exit_code = 13;
     const char *arg_msg = mut_arg;
 
     PRINT_INFO("received message %s", arg_msg);
 
-    return (void *)thread_exit_code;
+    return &gs_rand;
 }
 
 static void *run_detached_thread(void *mut_arg_nullable)
@@ -28,6 +28,8 @@ static void *run_detached_thread(void *mut_arg_nullable)
 
 int main(void)
 {
+    gs_rand = (unsigned int)((rand() % 10) + 1);
+
     pthread_attr_t detached_thread_attr;
     int return_code = pthread_attr_init(&detached_thread_attr);
     if (return_code != 0) {
@@ -61,16 +63,16 @@ int main(void)
 
     PRINT_INFO("created the joinable and detached threads");
 
-    void *joinable_thread_exit_code = NULL;
+    void *mut_joinable_thread_result = NULL;
 
-    return_code = pthread_join(joinable_thread, &joinable_thread_exit_code);
+    return_code = pthread_join(joinable_thread, &mut_joinable_thread_result);
     if (return_code != 0) {
         PRINT_PERROR(return_code, "pthread_join failed");
         return EXIT_FAILURE;
     }
 
-    PRINT_INFO("joinable thread returned %lu",
-               (unsigned long)((uintptr_t)joinable_thread_exit_code));
+    const unsigned int *thread_exit_code = mut_joinable_thread_result;
+    PRINT_INFO("joinable thread returned %u", *thread_exit_code);
 
     pthread_attr_destroy(&detached_thread_attr);
     pthread_exit(NULL);

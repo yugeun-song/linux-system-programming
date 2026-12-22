@@ -102,18 +102,19 @@ indexes, run `make compdb` followed by `python3 scripts/tools.py index`.
 
 ## Output and signal safety
 
-Examples use `PRINT_*()` from `utils/log.h`. Logs go to stderr and `PRINT_RESULT()` writes to stdout. The logger retries interrupted or partial writes without stdio:
+Examples use the `PRINT_*()` macros in `utils/log.h`. Logs go to stderr and `PRINT_RESULT()` writes to stdout. The logger retries interrupted or partial output writes without stdio:
 
 ```text
 HH:MM:SS.mmm [LEVEL] [pid/tid] file:line func(): message: description (errno=N)
 ```
 
-- `PRINT_INFO()`, `PRINT_WARN()`, `PRINT_ERR()`, `PRINT_PERROR(errnum, ...)`, `PRINT_WARN_ERRNO(errnum, ...)`, and their `*_NO_PADDING()` variants expand to `PRINT_EMIT()`. Pass `errno` or a `pthread_*` / `posix_spawn*` return code directly.
-- `log_emit()` is async-signal-safe: no stdio, no locks, no `malloc`, no static mutable state; preserves `errno` and restores the signal mask. It blocks `SIGPIPE` and `SIGXFSZ` around writes and attempts to consume a write-generated signal when that signal was not already pending. Linux write and signal-wait system calls avoid deferred cancellation points. Uses `strerrordesc_np()` and raw `CLOCK_REALTIME` modulo one day (no `tzset()`/`localtime_r()`).
-- Pipe and socket writes use nonblocking I/O. A full destination can lose log output. For a blocking pipe, the logger opens a separate nonblocking descriptor through `/proc/self/fd` and drops output if it cannot open that descriptor. Regular files and terminals can still block.
-- Implements a custom `printf` subset (integer, char, string, pointer, `%m`/`%#m`, clamped width/precision, 1023-byte line cap; floating-point specifiers are printed verbatim while consuming their argument). Stack usage is ~2.4 KiB at `-O0`, ~2.7 KiB at `-O2`, ~5.6 KiB under ASan+UBSan.
-- `signal/mutex_in_signal_handler.c` is an intentional counter-example: its last stage relocks `gs_mutex` from a `SIGALRM` handler on the holding thread and deadlocks.
-- Signal handlers and children between `fork()` and `_exit()` use `PRINT_QUEUED_INFO()`. They send each complete record to a bounded nonblocking socket queue and drop the record if they cannot enqueue it immediately. The main flow or parent drains the queue and writes to stderr.
+- Use `PRINT_INFO()`, `PRINT_WARN()`, `PRINT_ERR()`, `PRINT_PERROR(errnum, ...)`, `PRINT_WARN_ERRNO(errnum, ...)`, and their `*_NO_PADDING()` variants in normal execution. Pass `errno` or a `pthread_*` or `posix_spawn*` return code directly.
+- Use `PRINT_ASYNC_INFO()` and `PRINT_ASYNC_PERROR(errnum, ...)` in signal handlers and in children between `fork()` and `exec` or `_exit()`. Evaluate their arguments with the same restrictions as other code in those contexts. The macros format into a local buffer, preserve `errno`, and enqueue each record with one nonblocking system call. The async path uses no mutex, heap allocation, or output descriptor. Compiler sanitizers may add runtime calls in sanitize builds.
+- The logger opens a nonblocking pipe before `main()`. Each queued record fits in one atomic pipe write. Normal logging drains a bounded batch to stderr before printing its own record, and normal process exit drains another batch. The parent can drain a child's records after `waitpid()`. When the pipe is unavailable or full, the logger drops async records. Records can also remain queued if execution stops before a drain.
+- Pipe and socket writes use nonblocking I/O. A full destination can lose output. For a blocking pipe, the logger opens a separate nonblocking descriptor through `/proc/self/fd` and drops output if it cannot open that descriptor. Regular files and terminals can block during normal logging. Concurrent callers format independently, and output destinations that accept partial writes can interleave records.
+- The logger preserves `errno` and restores the caller's signal mask. It blocks `SIGPIPE` and `SIGXFSZ` around output writes and attempts to consume a write-generated signal when that signal was not already pending. Linux write and signal-wait system calls avoid deferred cancellation points. Timestamp formatting uses `CLOCK_REALTIME` modulo one day.
+- The formatter accepts a subset of `printf` (integer, character, string, pointer, `%m`, and `%#m`). It clamps field widths and precision, caps records at 1023 bytes, and prints floating-point specifiers verbatim while consuming their arguments.
+- The last stage of `signal/mutex_in_signal_handler.c` deliberately deadlocks when the holding thread tries to lock `gs_mutex` again from a `SIGALRM` handler. The main thread prints the expected deadlock before arming the alarm because it cannot drain the handler's log afterward.
 
 ## Coding style
 

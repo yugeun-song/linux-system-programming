@@ -7,8 +7,8 @@
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -20,6 +20,24 @@
 
 #define FIELD_MAX 65535
 #define LOG_RECORD_SIZE 1024
+#define LOG_DRAIN_RECORD_LIMIT 256
+#define LOG_NO_PROFILE __attribute__((no_instrument_function))
+
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal logging requires lock-free int atomics");
+_Static_assert(sizeof(unsigned long) == sizeof(void *), "pointer formatting requires a pointer-sized unsigned long");
+_Static_assert(__builtin_types_compatible_p(__INTMAX_TYPE__, long) &&
+               __builtin_types_compatible_p(__UINTMAX_TYPE__, unsigned long),
+               "the j length modifier requires long and unsigned long");
+
+static int gs_log_read_fd = -1;
+static _Atomic int gs_log_write_fd = -1;
+
+struct log_record {
+    size_t length;
+    char text[LOG_RECORD_SIZE];
+};
+
+_Static_assert(sizeof(struct log_record) <= PIPE_BUF, "log records must fit in one atomic pipe write");
 
 enum len_mod {
     LEN_NONE = 0,
@@ -151,7 +169,7 @@ out_close_pipe:
     }
 }
 
-static void put_raw(struct outbuf *mut_out, char c)
+static LOG_NO_PROFILE void put_raw(struct outbuf *mut_out, char c)
 {
     if (mut_out->len < mut_out->cap) {
         mut_out->buf[mut_out->len] = c;
@@ -159,7 +177,7 @@ static void put_raw(struct outbuf *mut_out, char c)
     ++mut_out->len;
 }
 
-static void put_char(struct outbuf *mut_out, char c)
+static LOG_NO_PROFILE void put_char(struct outbuf *mut_out, char c)
 {
     if (c == '\n') {
         mut_out->is_at_line_start = 1;
@@ -176,23 +194,23 @@ static void put_char(struct outbuf *mut_out, char c)
     put_raw(mut_out, c);
 }
 
-static void put_mem(struct outbuf *mut_out, const char *text, size_t n)
+static LOG_NO_PROFILE void put_mem(struct outbuf *mut_out, const char *text, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
         put_char(mut_out, text[i]);
     }
 }
 
-static void put_fill(struct outbuf *mut_out, char c, size_t n)
+static LOG_NO_PROFILE void put_fill(struct outbuf *mut_out, char c, size_t n)
 {
     for (size_t i = 0; i < n; ++i) {
         put_char(mut_out, c);
     }
 }
 
-static void put_field(struct outbuf *mut_out, const struct spec *spec,
-                      int pads_with_zero, const char *prefix, size_t prefix_len,
-                      size_t zero_count, const char *body, size_t body_len)
+static LOG_NO_PROFILE void put_field(struct outbuf *mut_out, const struct spec *spec,
+                                     int pads_with_zero, const char *prefix, size_t prefix_len,
+                                     size_t zero_count, const char *body, size_t body_len)
 {
     size_t total = prefix_len + zero_count + body_len;
     size_t pad = ((size_t)spec->width > total) ? (size_t)spec->width - total : 0;
@@ -214,7 +232,7 @@ static void put_field(struct outbuf *mut_out, const struct spec *spec,
     }
 }
 
-static size_t fmt_udigits(char *mut_buf, unsigned long long value, unsigned base, int is_upper)
+static LOG_NO_PROFILE size_t fmt_udigits(char *mut_buf, unsigned long long value, unsigned base, int is_upper)
 {
     const char *digits = (is_upper != 0) ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[24];
@@ -230,7 +248,7 @@ static size_t fmt_udigits(char *mut_buf, unsigned long long value, unsigned base
     return n;
 }
 
-static unsigned long long compute_magnitude(long long value)
+static LOG_NO_PROFILE unsigned long long compute_magnitude(long long value)
 {
     if (value < 0) {
         return (unsigned long long)(-(value + 1)) + 1;
@@ -248,8 +266,8 @@ static _Noreturn void exit_on_unknown_conversion(char conv)
     _exit(EXIT_FAILURE);
 }
 
-static void conv_int(struct outbuf *mut_out, const struct spec *spec, int is_negative,
-                     unsigned long long magnitude)
+static LOG_NO_PROFILE void conv_int(struct outbuf *mut_out, const struct spec *spec, int is_negative,
+                                    unsigned long long magnitude)
 {
     char body[24];
     char prefix[3];
@@ -305,7 +323,7 @@ static void conv_int(struct outbuf *mut_out, const struct spec *spec, int is_neg
     put_field(mut_out, spec, pads_with_zero, prefix, prefix_len, zero_count, body, body_len);
 }
 
-static void conv_str(struct outbuf *mut_out, const struct spec *spec, const char *text_nullable)
+static LOG_NO_PROFILE void conv_str(struct outbuf *mut_out, const struct spec *spec, const char *text_nullable)
 {
     const char *text = text_nullable;
 
@@ -318,7 +336,7 @@ static void conv_str(struct outbuf *mut_out, const struct spec *spec, const char
     put_field(mut_out, spec, 0, "", 0, 0, text, len);
 }
 
-static void conv_ptr(struct outbuf *mut_out, const struct spec *spec, const void *ptr_nullable)
+static LOG_NO_PROFILE void conv_ptr(struct outbuf *mut_out, const struct spec *spec, const void *ptr_nullable)
 {
     struct spec hex = *spec;
 
@@ -327,17 +345,17 @@ static void conv_ptr(struct outbuf *mut_out, const struct spec *spec, const void
         return;
     }
     hex.is_alternate_form = 1;
-    conv_int(mut_out, &hex, 0, (unsigned long long)((uintptr_t)ptr_nullable));
+    conv_int(mut_out, &hex, 0, (unsigned long)ptr_nullable);
 }
 
-static const char *describe_error(int errnum)
+static LOG_NO_PROFILE const char *describe_error(int errnum)
 {
     const char *description = strerrordesc_np(errnum);
 
     return (description != NULL) ? description : "Unknown error";
 }
 
-static void conv_errno(struct outbuf *mut_out, const struct spec *spec, int errnum)
+static LOG_NO_PROFILE void conv_errno(struct outbuf *mut_out, const struct spec *spec, int errnum)
 {
     char text[40];
     const char *message = NULL;
@@ -371,8 +389,8 @@ static void conv_errno(struct outbuf *mut_out, const struct spec *spec, int errn
     conv_str(mut_out, spec, message);
 }
 
-static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
-                          const char *fmt_nullable, va_list *mut_ap)
+static LOG_NO_PROFILE size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
+                                         const char *fmt_nullable, va_list *mut_ap)
 {
     struct outbuf out = {
         .buf = mut_buf,
@@ -508,6 +526,7 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
                 value = (short)va_arg(*mut_ap, int);
                 break;
             case LEN_L:
+            case LEN_J:
                 value = va_arg(*mut_ap, long);
                 break;
             case LEN_LL:
@@ -516,9 +535,6 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
                 break;
             case LEN_Z:
                 value = va_arg(*mut_ap, ssize_t);
-                break;
-            case LEN_J:
-                value = va_arg(*mut_ap, intmax_t);
                 break;
             case LEN_T:
                 value = va_arg(*mut_ap, ptrdiff_t);
@@ -544,6 +560,7 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
                 value = (unsigned short)va_arg(*mut_ap, unsigned int);
                 break;
             case LEN_L:
+            case LEN_J:
                 value = va_arg(*mut_ap, unsigned long);
                 break;
             case LEN_LL:
@@ -553,9 +570,6 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
             case LEN_Z:
             case LEN_T:
                 value = va_arg(*mut_ap, size_t);
-                break;
-            case LEN_J:
-                value = va_arg(*mut_ap, uintmax_t);
                 break;
             case LEN_NONE:
                 value = va_arg(*mut_ap, unsigned int);
@@ -624,8 +638,8 @@ static size_t log_vformat(char *mut_buf, size_t cap, size_t indent,
     return out.len;
 }
 
-static __attribute__((format(printf, 3, 4))) size_t log_format(char *mut_buf, size_t cap,
-                                                               const char *fmt, ...)
+static LOG_NO_PROFILE __attribute__((format(printf, 3, 4))) size_t log_format(char *mut_buf, size_t cap,
+                                                                              const char *fmt, ...)
 {
     va_list ap;
 
@@ -636,12 +650,61 @@ static __attribute__((format(printf, 3, 4))) size_t log_format(char *mut_buf, si
     return len;
 }
 
-static void log_vemit(int fd, int is_queued, const char *level, const char *file, int line,
-                      const char *func, int errnum, enum print_padding padding,
-                      const char *fmt_nullable, va_list *mut_ap)
+static __attribute__((constructor)) void init_log_queue(void)
 {
     int saved_errno = errno;
-    char buf[LOG_RECORD_SIZE];
+    int fds[2];
+
+    if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) {
+        for (size_t i = 0; i < sizeof(fds) / sizeof(fds[0]); ++i) {
+            if (fds[i] > STDERR_FILENO) {
+                continue;
+            }
+            int moved_fd = fcntl(fds[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            if (moved_fd < 0) {
+                close(fds[0]);
+                close(fds[1]);
+                errno = saved_errno;
+                return;
+            }
+            close(fds[i]);
+            fds[i] = moved_fd;
+        }
+        gs_log_read_fd = fds[0];
+        atomic_store_explicit(&gs_log_write_fd, fds[1], memory_order_relaxed);
+    }
+
+    errno = saved_errno;
+}
+
+static __attribute__((destructor)) void drain_log_queue(void)
+{
+    if (gs_log_read_fd < 0) {
+        return;
+    }
+
+    int saved_errno = errno;
+    struct log_record record;
+
+    for (size_t i = 0; i < LOG_DRAIN_RECORD_LIMIT; ++i) {
+        long len = syscall(SYS_read, gs_log_read_fd, &record, sizeof(record));
+        if (len == (long)sizeof(record)) {
+            write_all(STDERR_FILENO, record.text, record.length);
+        } else if (len >= 0 || errno != EINTR) {
+            break;
+        }
+    }
+
+    errno = saved_errno;
+}
+
+static LOG_NO_PROFILE void log_vemit(enum print_destination destination, const char *level, const char *file, int line,
+                                     const char *func, int errnum, enum print_padding padding,
+                                     const char *fmt_nullable, va_list *mut_ap)
+{
+    int saved_errno = errno;
+    struct log_record record = { 0 };
+    char *buf = record.text;
     const char *description = "";
     struct timespec now = { 0 };
 
@@ -665,7 +728,7 @@ static void log_vemit(int fd, int is_queued, const char *level, const char *file
             magnitude /= 10;
         } while (magnitude != 0);
     }
-    size_t cap = sizeof(buf) - tail_len - 1;
+    size_t cap = sizeof(record.text) - tail_len - 1;
 
     size_t len = log_format(buf,
                             cap,
@@ -685,65 +748,44 @@ static void log_vemit(int fd, int is_queued, const char *level, const char *file
     }
 
     size_t indent = (padding == PRINT_PADDING_ON) ? len : 0;
+    errno = saved_errno;
     len += log_vformat(buf + len, cap - len, indent, fmt_nullable, mut_ap);
     if (len > cap - 1) {
         len = cap - 1;
     }
 
     if (errnum != 0) {
-        len += log_format(buf + len, sizeof(buf) - len, ": %s (errno=%d)", description, errnum);
-        if (len > sizeof(buf) - 2) {
-            len = sizeof(buf) - 2;
+        len += log_format(buf + len, sizeof(record.text) - len, ": %s (errno=%d)", description, errnum);
+        if (len > sizeof(record.text) - 2) {
+            len = sizeof(record.text) - 2;
         }
     }
     buf[len] = '\n';
     ++len;
-    if (is_queued != 0) {
-        syscall(SYS_sendto, fd, buf, len, MSG_DONTWAIT | MSG_NOSIGNAL, NULL, (socklen_t)0);
+    if (destination == PRINT_ASYNC_STDERR) {
+        int fd = atomic_load_explicit(&gs_log_write_fd, memory_order_relaxed);
+        if (fd >= 0) {
+            record.length = len;
+            syscall(SYS_write, fd, &record, sizeof(record));
+        }
     } else {
+        int fd = (destination == PRINT_STDOUT) ? STDOUT_FILENO : STDERR_FILENO;
         write_all(fd, buf, len);
     }
 
     errno = saved_errno;
 }
 
-int log_open_queue(int mut_fds[2])
+LOG_NO_PROFILE void log_emit(enum print_destination destination, const char *level, const char *file, int line, const char *func,
+                             int errnum, enum print_padding padding, const char *fmt_nullable, ...)
 {
-    return socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, mut_fds);
-}
+    va_list ap;
 
-int log_drain_queue(int read_fd, int output_fd)
-{
-    char buf[LOG_RECORD_SIZE];
-
-    for (;;) {
-        ssize_t len = recv(read_fd, buf, sizeof(buf), MSG_DONTWAIT);
-        if (len > 0) {
-            write_all(output_fd, buf, (size_t)len);
-        } else if (len == 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
-            return 0;
-        } else if (errno != EINTR) {
-            return -1;
-        }
+    if (destination != PRINT_ASYNC_STDERR) {
+        drain_log_queue();
     }
-}
-
-void log_emit(int fd, const char *level, const char *file, int line, const char *func,
-              int errnum, enum print_padding padding, const char *fmt_nullable, ...)
-{
-    va_list ap;
 
     va_start(ap, fmt_nullable);
-    log_vemit(fd, 0, level, file, line, func, errnum, padding, fmt_nullable, &ap);
-    va_end(ap);
-}
-
-void log_emit_queued(int fd, const char *level, const char *file, int line, const char *func,
-                     int errnum, enum print_padding padding, const char *fmt_nullable, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt_nullable);
-    log_vemit(fd, 1, level, file, line, func, errnum, padding, fmt_nullable, &ap);
+    log_vemit(destination, level, file, line, func, errnum, padding, fmt_nullable, &ap);
     va_end(ap);
 }

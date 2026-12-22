@@ -7,8 +7,6 @@
 
 #include "utils/log.h"
 
-static volatile sig_atomic_t gs_log_fd = -1;
-
 /* volatile forces a re-read each iteration; sig_atomic_t makes the handler's store indivisible. */
 static volatile sig_atomic_t gs_is_running = 1;
 
@@ -21,9 +19,9 @@ static void handle_signal(int signum, siginfo_t *mut_info, void *mut_ucontext)
     int saved_errno = errno;
 
     if (mut_info->si_pid == getpid()) {
-        PRINT_QUEUED_INFO(gs_log_fd, "self-raised, ignoring");
+        PRINT_ASYNC_INFO("self-raised, ignoring");
     } else {
-        PRINT_QUEUED_INFO(gs_log_fd, "external signal, exiting");
+        PRINT_ASYNC_INFO("external signal, exiting");
         gs_is_running = 0;
     }
 
@@ -32,13 +30,6 @@ static void handle_signal(int signum, siginfo_t *mut_info, void *mut_ucontext)
 
 int main(void)
 {
-    int log_fds[2];
-    if (log_open_queue(log_fds) < 0) {
-        PRINT_PERROR(errno, "failed to open signal log queue");
-        return EXIT_FAILURE;
-    }
-    gs_log_fd = log_fds[1];
-
     struct sigaction sa = { 0 };
     sa.sa_sigaction = handle_signal;
     sa.sa_flags = SA_SIGINFO;
@@ -83,21 +74,8 @@ int main(void)
                 return EXIT_FAILURE;
             }
         }
-
-        if (log_drain_queue(log_fds[0], STDERR_FILENO) < 0) {
-            PRINT_PERROR(errno, "failed to drain signal log queue");
-            return EXIT_FAILURE;
-        }
     }
 
-    if (log_drain_queue(log_fds[0], STDERR_FILENO) < 0) {
-        PRINT_PERROR(errno, "failed to drain signal log queue");
-        return EXIT_FAILURE;
-    }
-
-    gs_log_fd = -1;
-    close(log_fds[1]);
-    close(log_fds[0]);
     PRINT_INFO("finished");
     return 0;
 }

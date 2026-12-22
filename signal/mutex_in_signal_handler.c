@@ -19,11 +19,11 @@ static void handle_alarm_with_lock(int signum)
 {
     int saved_errno = errno;
 
-    PRINT_INFO("locking mutex...");
+    PRINT_ASYNC_INFO("locking mutex...");
 
     pthread_mutex_lock(&gs_mutex);
 
-    PRINT_INFO("acquired mutex");
+    PRINT_ASYNC_INFO("acquired mutex");
 
     pthread_mutex_unlock(&gs_mutex);
 
@@ -34,17 +34,17 @@ static void handle_alarm_with_trylock(int signum)
 {
     int saved_errno = errno;
 
-    PRINT_INFO("trying mutex...");
+    PRINT_ASYNC_INFO("trying mutex...");
 
     int return_code = pthread_mutex_trylock(&gs_mutex);
 
     if (return_code == EBUSY) {
-        PRINT_INFO("mutex busy (EBUSY)");
+        PRINT_ASYNC_INFO("mutex busy (EBUSY)");
     } else if (return_code == 0) {
-        PRINT_INFO("acquired mutex");
+        PRINT_ASYNC_INFO("acquired mutex");
         pthread_mutex_unlock(&gs_mutex);
     } else {
-        PRINT_PERROR(return_code, "pthread_mutex_trylock failed");
+        PRINT_ASYNC_PERROR(return_code, "pthread_mutex_trylock failed");
         _exit(EXIT_FAILURE);
     }
 
@@ -56,10 +56,10 @@ static void handle_alarm_with_timedlock(int signum)
     int saved_errno = errno;
     struct timespec deadline;
 
-    PRINT_INFO("timed-locking mutex (1s timeout)...");
+    PRINT_ASYNC_INFO("timed-locking mutex (1s timeout)...");
 
     if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
-        PRINT_PERROR(errno, "clock_gettime failed");
+        PRINT_ASYNC_PERROR(errno, "clock_gettime failed");
         errno = saved_errno;
         return;
     }
@@ -68,12 +68,12 @@ static void handle_alarm_with_timedlock(int signum)
     int return_code = pthread_mutex_timedlock(&gs_mutex, &deadline);
 
     if (return_code == ETIMEDOUT) {
-        PRINT_INFO("timed out (ETIMEDOUT)");
+        PRINT_ASYNC_INFO("timed out (ETIMEDOUT)");
     } else if (return_code == 0) {
-        PRINT_INFO("acquired mutex");
+        PRINT_ASYNC_INFO("acquired mutex");
         pthread_mutex_unlock(&gs_mutex);
     } else {
-        PRINT_PERROR(return_code, "pthread_mutex_timedlock failed");
+        PRINT_ASYNC_PERROR(return_code, "pthread_mutex_timedlock failed");
         _exit(EXIT_FAILURE);
     }
 
@@ -175,7 +175,7 @@ int main(void)
     }
 
     pthread_mutex_lock(&gs_mutex);
-    PRINT_INFO("mutex locked, SIGALRM in 1 second");
+    PRINT_INFO("mutex locked, SIGALRM in 1 second; the handler will deadlock");
     alarm(1);
     sleep(3);
     pthread_mutex_unlock(&gs_mutex);

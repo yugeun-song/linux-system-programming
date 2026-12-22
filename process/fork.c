@@ -9,9 +9,9 @@
 
 #define SHELL_SIGNAL_BASE 128
 
-static void run_child(int log_fd)
+static void run_child(void)
 {
-    PRINT_QUEUED_INFO(log_fd, "running as child");
+    PRINT_ASYNC_INFO("running as child");
     _exit(23);
 }
 
@@ -22,12 +22,6 @@ static void run_parent(pid_t child_pid)
 
 int main(void)
 {
-    int log_fds[2];
-    if (log_open_queue(log_fds) < 0) {
-        PRINT_PERROR(errno, "failed to open child log queue");
-        return EXIT_FAILURE;
-    }
-
     pid_t pid = fork();
     int exit_code = 0;
 
@@ -43,11 +37,6 @@ int main(void)
             }
         }
 
-        if (log_drain_queue(log_fds[0], STDERR_FILENO) < 0) {
-            PRINT_PERROR(errno, "failed to drain child log queue");
-            return EXIT_FAILURE;
-        }
-
         if (WIFEXITED(child_status) != 0) {
             PRINT_INFO("child return code is %d", WEXITSTATUS(child_status));
             exit_code = WEXITSTATUS(child_status);
@@ -59,13 +48,11 @@ int main(void)
             exit_code = EXIT_FAILURE;
         }
     } else if (pid == 0) {
-        run_child(log_fds[1]);
+        run_child();
     } else {
         PRINT_PERROR(errno, "fork failed");
         exit_code = EXIT_FAILURE;
     }
 
-    close(log_fds[1]);
-    close(log_fds[0]);
     return exit_code;
 }
